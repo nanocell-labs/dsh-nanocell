@@ -2,6 +2,7 @@ import z from '@deepseek-ai/schemastery';
 import { dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox';
 import {
+  derivePerExecMemoryLimitBytes,
   resolveNanocellStorage,
   type NanocellOsConfig,
   type NanocellStorageInput,
@@ -20,6 +21,7 @@ import {
 export const DEFAULT_TIMEOUT_MS = 120_000;
 export const DEFAULT_MAX_TIMEOUT_MS = 600_000;
 export const DEFAULT_MAX_OUTPUT_BYTES = 64_000;
+export const DEFAULT_MEMORY_LIMIT_MB = 512;
 export const DEFAULT_DIFF_BASIS_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface NanocellExtraMountConfig {
@@ -166,6 +168,12 @@ export interface NanocellPluginConfig {
   maxTimeoutMs?: number;
   /** Default stdout/stderr output retention cap in bytes. Default: `64000`. */
   maxOutputBytes?: number;
+  /**
+   * Shared elastic memory pool ceiling in MiB for Core Sandbox runtimes (WASI/Bash, embedded
+   * JS/Python, and PTC QuickJS). Default: `512` (each single tool/store is capped at `256 MiB`
+   * by default, claims memory lazily on demand, and returns it to the pool immediately on exit).
+   */
+  memoryLimitMb?: number;
   /** Maximum byte size for contextual diff basis (`before`/`after`). Default: 10 MiB. */
   diffBasisMaxBytes?: number;
   /**
@@ -260,6 +268,11 @@ export interface ResolvedNanocellPluginConfig {
   timeoutMs: number;
   maxTimeoutMs: number;
   maxOutputBytes: number;
+  memoryLimitMb: number;
+  /** Shared elastic memory pool ceiling in bytes (default 512 MiB). */
+  memoryLimitBytes: number;
+  /** Derived per-tool/per-store memory cap in bytes (256 MiB at default 512 MiB pool). */
+  perExecMemoryLimitBytes: number;
   diffBasisMaxBytes: number;
   wasm: Record<string, boolean>;
   toolboxes: Record<string, boolean | NanocellToolboxPluginConfig>;
@@ -368,6 +381,7 @@ export const NanocellPluginConfigSchema: z<NanocellPluginConfig> = z.object({
   timeoutMs: z.number().default(DEFAULT_TIMEOUT_MS),
   maxTimeoutMs: z.number().default(DEFAULT_MAX_TIMEOUT_MS),
   maxOutputBytes: z.number().default(DEFAULT_MAX_OUTPUT_BYTES),
+  memoryLimitMb: z.number().default(DEFAULT_MEMORY_LIMIT_MB),
   diffBasisMaxBytes: z.number().default(DEFAULT_DIFF_BASIS_MAX_BYTES),
   wasm: z.dict(z.boolean()).default({}),
   toolboxes: z.dict(ToolboxEntrySchema).default({}),
@@ -447,6 +461,14 @@ export function resolvePluginConfig(
   raw: NanocellPluginConfig | undefined
 ): ResolvedNanocellPluginConfig {
   const cfg = raw ?? {};
+  const memoryLimitMb =
+    typeof cfg.memoryLimitMb === 'number' &&
+    Number.isFinite(cfg.memoryLimitMb) &&
+    cfg.memoryLimitMb > 0
+      ? cfg.memoryLimitMb
+      : DEFAULT_MEMORY_LIMIT_MB;
+  const memoryLimitBytes = Math.min(Math.round(memoryLimitMb * 1024 * 1024), 0xffff_ffff);
+  const perExecMemoryLimitBytes = derivePerExecMemoryLimitBytes(memoryLimitBytes);
   return {
     cwd: cfg.cwd ?? process.cwd(),
     mode: cfg.mode ?? 'workspace-write',
@@ -481,6 +503,9 @@ export function resolvePluginConfig(
     timeoutMs: cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     maxTimeoutMs: cfg.maxTimeoutMs ?? DEFAULT_MAX_TIMEOUT_MS,
     maxOutputBytes: cfg.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+    memoryLimitMb,
+    memoryLimitBytes,
+    perExecMemoryLimitBytes,
     diffBasisMaxBytes: cfg.diffBasisMaxBytes ?? DEFAULT_DIFF_BASIS_MAX_BYTES,
     wasm: cfg.wasm ?? {},
     toolboxes: cfg.toolboxes ?? {},

@@ -9,6 +9,7 @@ import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandb
 import type SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy';
 import {
   configureSharedNativeEngine,
+  derivePerExecMemoryLimitBytes,
   getNanocellAotCacheDir,
   getSharedNativeEngineOptions,
   joinPath,
@@ -294,6 +295,8 @@ export class NanocellService extends Service {
     const disabledWasm = disabledWasmFromConfig(this.config.wasm);
     const nextEngineOpts = {
       aotCacheDir: getNanocellAotCacheDir(this.storage),
+      totalMemoryLimitBytes: this.config.memoryLimitBytes,
+      defaultMemoryLimitBytes: this.config.perExecMemoryLimitBytes,
       ...(disabledWasm.length > 0 ? { disabledWasm } : {}),
     };
     const prevEngineOpts = getSharedNativeEngineOptions();
@@ -325,6 +328,7 @@ export class NanocellService extends Service {
       mountHostRoot: this.config.browseHostRoot,
       hostRootDir: this.config.hostRootDir,
       mirrorSymlinks: this.config.mirrorSymlinks,
+      memoryLimitBytes: this.config.memoryLimitBytes,
       maxOutputBytes: this.config.maxOutputBytes,
     });
 
@@ -2077,11 +2081,26 @@ function mergeConfigWithFile(
   const mergedEnv =
     fileCfg.env || resolved.env ? { ...(fileCfg.env ?? {}), ...(resolved.env ?? {}) } : undefined;
 
+  const mergedMemoryLimitMb =
+    raw.memoryLimitMb !== undefined
+      ? resolved.memoryLimitMb
+      : fileCfg.memMiB !== undefined && Number.isFinite(fileCfg.memMiB) && fileCfg.memMiB > 0
+        ? fileCfg.memMiB
+        : resolved.memoryLimitMb;
+  const mergedMemoryLimitBytes = Math.min(
+    Math.round(mergedMemoryLimitMb * 1024 * 1024),
+    0xffff_ffff
+  );
+  const mergedPerExecMemoryLimitBytes = derivePerExecMemoryLimitBytes(mergedMemoryLimitBytes);
+
   const mergedStorage = mergeNanocellStorageInputs(fileCfg.storage, resolved.storage);
 
   return {
     ...resolved,
     ...(mergedStorage !== undefined ? { storage: mergedStorage } : {}),
+    memoryLimitMb: mergedMemoryLimitMb,
+    memoryLimitBytes: mergedMemoryLimitBytes,
+    perExecMemoryLimitBytes: mergedPerExecMemoryLimitBytes,
     timezone: raw.timezone ?? fileCfg.timezone ?? resolved.timezone,
     env: mergedEnv,
     os: mergedOs,

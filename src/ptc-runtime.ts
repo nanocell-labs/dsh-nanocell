@@ -603,6 +603,7 @@ export class NanocellPtcRuntime extends PtcRuntime {
           signal,
           allowNetwork: svc.config.allowNetwork,
           ...(svc.config.networkPolicy ? { networkPolicy: svc.config.networkPolicy } : {}),
+          memoryLimitBytes: svc.config.perExecMemoryLimitBytes,
           maxOutputBytes: QUICKJS_MAX_OUTPUT_BYTES,
           filename: 'nanocell-ptc-program.ts',
           ptcBus,

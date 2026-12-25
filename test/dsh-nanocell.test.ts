@@ -13,6 +13,7 @@ import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import dshNanocell, {
   BoundedOutputCollector,
+  DEFAULT_MEMORY_LIMIT_MB,
   NANOCELL_ACCESS_CHANNEL,
   NANOCELL_ACCESS_DECIDE,
   NANOCELL_ACCESS_LIST,
@@ -370,6 +371,7 @@ describe('@nanocell/dsh-nanocell Cordis plugin', () => {
       cwd: workspaceDir,
       dshHome: path.join(base, '.dsh'),
       mountDshHome: false,
+      networkPolicy: { blockPrivateNetworks: false },
     });
     await fiber;
 
@@ -430,6 +432,7 @@ return { sum: added.value, name: await tools.name() };`,
       cwd: workspaceDir,
       dshHome: path.join(base, '.dsh'),
       mountDshHome: false,
+      networkPolicy: { blockPrivateNetworks: false },
     });
     await fiber;
 
@@ -494,6 +497,7 @@ catch (error) { return 'denied'; }`,
       cwd: workspaceDir,
       dshHome: path.join(base, '.dsh'),
       mountDshHome: false,
+      networkPolicy: { blockPrivateNetworks: false },
     });
     await fiber;
 
@@ -530,6 +534,7 @@ catch (error) { return 'denied'; }`,
       cwd: workspaceDir,
       dshHome: path.join(base, '.dsh'),
       mountDshHome: false,
+      networkPolicy: { blockPrivateNetworks: false },
     });
     await fiber;
 
@@ -2840,6 +2845,72 @@ describe('DSH categorized storage layout (dshPath)', () => {
     } finally {
       if (prevEnvCache === undefined) delete process.env.NANOCELL_CACHE_DIR;
       else process.env.NANOCELL_CACHE_DIR = prevEnvCache;
+    }
+  });
+
+  it('defaults shared elastic memory pool memoryLimitMb to 512 MiB (256 MiB per tool) and enforces custom memoryLimitMb across shell and PTC', async () => {
+    expect(DEFAULT_MEMORY_LIMIT_MB).toBe(512);
+    const defaultResolved = resolvePluginConfig(undefined);
+    expect(defaultResolved.memoryLimitMb).toBe(512);
+    expect(defaultResolved.memoryLimitBytes).toBe(512 * 1024 * 1024);
+    expect(defaultResolved.perExecMemoryLimitBytes).toBe(256 * 1024 * 1024);
+
+    const customResolved = resolvePluginConfig({ memoryLimitMb: 1024 });
+    expect(customResolved.memoryLimitMb).toBe(1024);
+    expect(customResolved.memoryLimitBytes).toBe(1024 * 1024 * 1024);
+    expect(customResolved.perExecMemoryLimitBytes).toBe(512 * 1024 * 1024);
+
+    const base = makeTempDir('dsh-nc-mem-limit-');
+    const workspaceDir = path.join(base, 'ws');
+    fs.mkdirSync(workspaceDir, { recursive: true });
+
+    const ctx = new Context();
+    const fiber = ctx.plugin(dshNanocell, {
+      cwd: workspaceDir,
+      mountDshHome: false,
+      mountAgentsHome: false,
+      mountDshSkills: false,
+      memoryLimitMb: 4,
+      os: false,
+    });
+    await fiber;
+
+    try {
+      expect(ctx.nanocell.config.memoryLimitMb).toBe(4);
+      expect(ctx.nanocell.config.memoryLimitBytes).toBe(4 * 1024 * 1024);
+      expect(ctx.nanocell.config.perExecMemoryLimitBytes).toBe(4 * 1024 * 1024);
+      expect(getSharedNativeEngineOptions()?.totalMemoryLimitBytes).toBe(4 * 1024 * 1024);
+
+      const policy: SandboxExecutionPolicy = {
+        mode: 'workspace-write',
+        cwd: workspaceDir,
+        writableRoots: [workspaceDir],
+        allowNetwork: false,
+      };
+
+      // 1. Shell embedded `node` honors memoryLimitMb (4 MiB)
+      const shellProc = await ctx.shell.execute(
+        ctx.shell.resolve({
+          command: `node -e "const b = new Uint8Array(32 * 1024 * 1024); console.log(b.length)"`,
+          cwd: workspaceDir,
+          policy,
+        })
+      );
+      const shellRes = await shellProc.result();
+      expect(shellRes.exitCode).not.toBe(0);
+
+      // 2. PTC QuickJS runtime honors the same memoryLimitMb (4 MiB)
+      const ptcRes = await ctx.ptcRuntime.run(
+        ctx.ptcRuntime.resolve({
+          program: `const b = new Uint8Array(32 * 1024 * 1024); inspect(b.length);`,
+          cwd: workspaceDir,
+          policy,
+          bindings: [],
+        })
+      );
+      expect(ptcRes.error).toBeDefined();
+    } finally {
+      await fiber.dispose();
     }
   });
 });

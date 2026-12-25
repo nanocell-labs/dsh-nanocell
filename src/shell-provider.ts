@@ -275,6 +275,7 @@ export class NanocellShellExecutor extends ShellExecutor {
             }
           },
           maxOutputBytes: Math.max(spec.stdoutMaxBytes, cfg.maxOutputBytes),
+          memoryLimitBytes: cfg.perExecMemoryLimitBytes,
           onStdoutChunk: (chunk) => {
             streamedStdout = true;
             stdoutCollector.append(chunk);
