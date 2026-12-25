@@ -36,6 +36,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify tag matches package.json version
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER=$(node -p "require('./package.json').version")
+          if [[ "$TAG_VER" != "$PKG_VER" ]]; then
+            echo "Tag version ($TAG_VER) does not match package.json version ($PKG_VER)" >&2
+            exit 1
+          fi
+          echo "Verified tag $GITHUB_REF_NAME matches package.json@$PKG_VER"
+
       - name: Build, typecheck, and test
         run: |
           pnpm build
