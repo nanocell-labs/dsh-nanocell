@@ -3,6 +3,7 @@
  * loop and rendering the DSH `hmr` row that points at their build output.
  */
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 
 export function toPosix(value) {
@@ -41,8 +42,8 @@ function resolveDistDir(dir) {
 }
 
 /**
- * Resolve and validate the plugin package plus extra workspace packages.
- * @param {string} pluginDir absolute path to harnesses/dsh
+ * Resolve and validate the plugin package plus extra linked packages.
+ * @param {string} pluginDir absolute path to the dsh-nanocell package root
  * @param {string[]} extraDirs absolute paths passed with --extra
  * @returns {{ dir: string, distDir: string }[]}
  */
@@ -64,25 +65,42 @@ export function resolvePackages(pluginDir, extraDirs) {
 }
 
 /**
- * Directories holding WASI toolbox components (`toolbox`, `toolbox-office`, `toolbox-typst`),
- * when present in this checkout. DSH's `hmr` root watches them so rebuilt `*.wasm` files emit
- * `hmr/change`; `dsh-nanocell` resets the shared engine and reloads isolated cell engines.
- * @param {string} pluginDir absolute path to harnesses/dsh
+ * Directories holding WASI toolbox components (`@nanocell/toolbox`,
+ * `@nanocell/toolbox-office`, `@nanocell/toolbox-typst`), resolved from
+ * installed/linked packages. DSH's `hmr` root watches them so rebuilt `*.wasm`
+ * files emit `hmr/change`; `dsh-nanocell` resets the shared engine and reloads
+ * isolated cell engines.
+ * @param {string} pluginDir absolute path to the dsh-nanocell package root
  * @returns {string[]} canonical wasm directories
  */
 export function resolveWasmDirs(pluginDir) {
-  const candidates = [
-    '../../packages/toolbox/wasm',
-    '../../packages/toolbox-office/wasm',
-    '../../packages/toolbox-typst/wasm',
-  ];
+  const pkgNames = ['@nanocell/toolbox', '@nanocell/toolbox-office', '@nanocell/toolbox-typst'];
+  const seen = new Set();
   const out = [];
-  for (const rel of candidates) {
-    const dir = path.resolve(pluginDir, rel);
-    if (fs.existsSync(dir)) {
-      out.push(fs.realpathSync(dir));
+  const addDir = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    const real = fs.realpathSync(dir);
+    // DSH's default hmr.ignored excludes `**/node_modules`; only watch linked local checkouts.
+    if (real.split(path.sep).includes('node_modules')) return;
+    if (seen.has(real)) return;
+    seen.add(real);
+    out.push(real);
+  };
+
+  try {
+    const req = createRequire(path.join(pluginDir, 'package.json'));
+    for (const pkgName of pkgNames) {
+      try {
+        const pkgJsonPath = req.resolve(`${pkgName}/package.json`);
+        addDir(path.join(path.dirname(pkgJsonPath), 'wasm'));
+      } catch {
+        // optional toolbox package not installed
+      }
     }
+  } catch {
+    // ignore require resolution failures
   }
+
   return out;
 }
 

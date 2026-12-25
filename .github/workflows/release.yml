@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run build, tests, and pnpm publish --dry-run without publishing'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish @nanocell/dsh-nanocell
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build, typecheck, and test
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm test
+
+      - name: Publish to npm (dry-run)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          TAG_FLAG=""
+          if [[ "$VER" == *"-"* ]]; then
+            TAG_FLAG="--tag next"
+          fi
+          pnpm publish --access public --no-git-checks --dry-run $TAG_FLAG
+
+      - name: Publish to npm
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [[ -n "$NPM_TOKEN" ]]; then
+            echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" >> ~/.npmrc
+          fi
+          VER=$(node -p "require('./package.json').version")
+          TAG_FLAG=""
+          if [[ "$VER" == *"-"* ]]; then
+            TAG_FLAG="--tag next"
+          fi
+          pnpm publish --access public --no-git-checks --provenance $TAG_FLAG
+
+      - name: Create GitHub Release
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          PRERELEASE_FLAG=""
+          if [[ "$VER" == *"-"* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            $PRERELEASE_FLAG \
+            --generate-notes

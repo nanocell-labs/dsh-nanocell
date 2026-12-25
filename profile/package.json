@@ -10,6 +10,6 @@
     }
   },
   "dependencies": {
-    "@nanocell/dsh-nanocell": "link:../../harnesses/dsh"
+    "@nanocell/dsh-nanocell": "link:.."
   }
 }

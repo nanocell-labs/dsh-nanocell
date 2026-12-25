@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
+import { createRequire } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -40,15 +41,27 @@ import dshNanocell, {
 } from '../src/index.js';
 import * as dshClient from '../src/client/index.js';
 
-const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
-const OFFICE_WASM_DIR = path.join(REPO_ROOT, 'packages/toolbox-office/wasm');
-const TYPST_WASM_DIR = path.join(REPO_ROOT, 'packages/toolbox-typst/wasm');
+const PKG_ROOT = path.resolve(import.meta.dirname, '..');
+const _require = createRequire(import.meta.url);
+
+function resolveToolboxWasmDir(pkgName: string): string | undefined {
+  try {
+    return path.join(path.dirname(_require.resolve(`${pkgName}/package.json`)), 'wasm');
+  } catch {
+    return undefined;
+  }
+}
+
+const OFFICE_WASM_DIR = resolveToolboxWasmDir('@nanocell/toolbox-office') ?? '';
+const TYPST_WASM_DIR = resolveToolboxWasmDir('@nanocell/toolbox-typst') ?? '';
 const HAS_OFFICE_WASM =
+  OFFICE_WASM_DIR.length > 0 &&
   fs.existsSync(path.join(OFFICE_WASM_DIR, 'chart.wasm')) &&
   fs.existsSync(path.join(OFFICE_WASM_DIR, 'image.wasm')) &&
   fs.existsSync(path.join(OFFICE_WASM_DIR, 'diagram.wasm')) &&
   fs.existsSync(path.join(OFFICE_WASM_DIR, 'render.wasm'));
-const HAS_TYPST_WASM = fs.existsSync(path.join(TYPST_WASM_DIR, 'typst.wasm'));
+const HAS_TYPST_WASM =
+  TYPST_WASM_DIR.length > 0 && fs.existsSync(path.join(TYPST_WASM_DIR, 'typst.wasm'));
 const HAS_NATIVE_OS_SANDBOX = detectOsSandboxDriver('auto') !== null;
 
 const tempDirs: string[] = [];
@@ -1492,7 +1505,7 @@ describe('DSH E2E: WASI ToolPacks Settings auto-scan, bilingual metadata & live 
 
 describe('DSH v0.4.0-alpha.1 compatibility', () => {
   it('ships v0.4.0-alpha.1 manifest compatibility metadata and disables pwsh-sandbox on Windows', () => {
-    const pkgPath = path.join(REPO_ROOT, 'harnesses/dsh/package.json');
+    const pkgPath = path.join(PKG_ROOT, 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
       engines?: { dsh?: string };
       dsh?: { client?: { inject?: string[] } };
@@ -1507,7 +1520,7 @@ describe('DSH v0.4.0-alpha.1 compatibility', () => {
     expect(pkg.dsh?.client?.inject).not.toContain('@deepseek-ai/dsh-client-ui-settings');
 
     const patchText = fs.readFileSync(
-      path.join(REPO_ROOT, 'harnesses/dsh/cordis.patch.yml'),
+      path.join(PKG_ROOT, 'cordis.patch.yml'),
       'utf8'
     );
     expect(patchText).toMatch(/- id: fs-sandbox\s+disabled: true/);

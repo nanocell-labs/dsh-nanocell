@@ -2,6 +2,7 @@
   "name": "@nanocell/dsh-nanocell",
   "version": "0.3.1",
   "type": "module",
+  "packageManager": "pnpm@11.5.1",
   "description": "DeepSeek Harness (Cordis) plugin providing a consistent cross-platform Linux Bash environment and sandboxed filesystem powered by Nanocell",
   "keywords": [
     "dsh-plugin",
@@ -64,14 +65,14 @@
     "@deepseek-ai/dsh-home-paths": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-timeout": "^0.4.0-alpha.1",
     "@deepseek-ai/schemastery": "~3.20.2-alpha.3",
-    "@nanocell/core": "workspace:*",
-    "@nanocell/harness-runtime": "workspace:*",
+    "@nanocell/core": "^0.3.1",
+    "@nanocell/harness-runtime": "^0.3.1",
     "yaml": "^2.9.1"
   },
   "optionalDependencies": {
-    "@nanocell/runtime-wasm-os": "workspace:*",
-    "@nanocell/toolbox-office": "workspace:*",
-    "@nanocell/toolbox-typst": "workspace:*"
+    "@nanocell/runtime-wasm-os": "^0.3.1",
+    "@nanocell/toolbox-office": "^0.3.1",
+    "@nanocell/toolbox-typst": "^0.3.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.2-alpha.3",
@@ -106,9 +107,12 @@
     "@deepseek-ai/dsh-shell": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-subprocess": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-tools": "^0.4.0-alpha.1",
+    "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "esbuild": "^0.28.2",
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
   },
   "engines": {
     "dsh": "^0.4.0-alpha.1",
@@ -117,10 +121,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/nanocell-labs/nanocell.git",
-    "directory": "harnesses/dsh"
+    "url": "https://github.com/nanocell-labs/dsh-nanocell.git"
   },
-  "homepage": "https://github.com/nanocell-labs/nanocell#readme",
+  "homepage": "https://github.com/nanocell-labs/dsh-nanocell#readme",
+  "bugs": {
+    "url": "https://github.com/nanocell-labs/dsh-nanocell/issues"
+  },
   "publishConfig": {
     "access": "public"
   }

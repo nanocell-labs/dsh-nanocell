@@ -25,11 +25,11 @@ const USAGE = `Usage: node scripts/dev.mjs [options]
 Watch and rebuild dsh-nanocell for DSH hot reload:
   host   tsc --watch    -> dist/*.js
   client esbuild watch  -> dist/client.js
-  wasm   DSH hmr root   -> packages/toolbox/wasm/*.wasm (hmr/change resets the shared engine)
+  wasm   DSH hmr root   -> @nanocell/toolbox*/wasm/*.wasm (hmr/change resets the shared engine)
 
 Options:
-  --extra <dir>   Also watch and rebuild another workspace package (repeatable),
-                  for example --extra ../runtime to iterate on @nanocell/harness-runtime.
+  --extra <dir>   Also watch and rebuild another local package (repeatable),
+                  for example --extra ../nanocell/harnesses/runtime to iterate on @nanocell/harness-runtime.
   --print-hmr     Print the hmr row for the iterated profile's cordis.patch.yml and exit.
   -h, --help      Show this help.
 `;
