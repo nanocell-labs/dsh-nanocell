@@ -64,8 +64,8 @@ function throwIfAborted(signal: AbortSignal | undefined, verb: string): void {
   }
 }
 
-function makeVersion(st: VfsStat): FsVersion {
-  return FsVersion(`${st.ino}:${st.size}:${st.mtimeMs}:${st.rev}`);
+function makeVersion(st: VfsStat, mutationGen = 0): FsVersion {
+  return FsVersion(`${st.ino}:${st.size}:${st.mtimeMs}:${st.rev}:${mutationGen}`);
 }
 
 function mapInfoType(t: VfsStat['type']): FsInfo['type'] {
@@ -187,6 +187,24 @@ export class NanocellFileSystem extends FileSystem {
   static readonly inject = ['nanocell'] as const;
 
   private readonly locks = new Map<string, Promise<void>>();
+  /**
+   * Monotonic per-target mutation counter included in {@link makeVersion} so
+   * back-to-back same-size writes within the same filesystem mtime tick
+   * (e.g. after `auto-commit` flushes OverlayVfs to host disk where `rev` is `0`)
+   * still advance `FsVersion` deterministically.
+   */
+  private readonly mutationGen = new Map<string, number>();
+
+  private bumpMutationGen(targetKey: FsTargetKey | string): number {
+    const key = String(targetKey);
+    const next = (this.mutationGen.get(key) ?? 0) + 1;
+    this.mutationGen.set(key, next);
+    return next;
+  }
+
+  private versionFor(targetKey: FsTargetKey | string, st: VfsStat): FsVersion {
+    return makeVersion(st, this.mutationGen.get(String(targetKey)) ?? 0);
+  }
 
   constructor(ctx: Context) {
     super(ctx);
@@ -266,7 +284,7 @@ export class NanocellFileSystem extends FileSystem {
     try {
       const st = view.vfs.stat(guestPath);
       return {
-        version: makeVersion(st),
+        version: this.versionFor(target.targetKey, st),
         type: mapInfoType(st.type),
         ...(st.type === 'file' ? { size: st.size } : {}),
       };
@@ -284,7 +302,7 @@ export class NanocellFileSystem extends FileSystem {
     signal?: AbortSignal
   ): Promise<FsPathInfo | undefined> {
     throwIfAborted(signal, 'lstat');
-    const { cell } = this.selectCellForCwd(opts?.cwd, rawPath);
+    const { id: cellId, cell } = this.selectCellForCwd(opts?.cwd, rawPath);
     if (path.isAbsolute(rawPath) && this.ctx.nanocell.isSpillStorePath(rawPath)) {
       this.ctx.nanocell.ensureSpillStoreMounted(cell);
     }
@@ -292,8 +310,9 @@ export class NanocellFileSystem extends FileSystem {
     const view = this.readView(cell);
     try {
       const st = view.vfs.lstat(guestPath);
+      const canonicalGuest = this.canonicalizeInsideVfs(cell, guestPath);
       return {
-        version: makeVersion(st),
+        version: this.versionFor(formatTargetKey(cellId, canonicalGuest), st),
         type: mapPathInfoType(st.type),
         ...(st.type === 'file' ? { size: st.size } : {}),
       };
@@ -464,7 +483,7 @@ export class NanocellFileSystem extends FileSystem {
           name: entry.name,
           type: mapInfoType(childStat.type),
           target: childTarget,
-          version: makeVersion(childStat),
+          version: this.versionFor(childTarget.targetKey, childStat),
           ...(childStat.type === 'file' ? { size: childStat.size } : {}),
         });
       } catch {
@@ -499,7 +518,7 @@ export class NanocellFileSystem extends FileSystem {
       );
 
       const existing = this.tryStat(view.vfs, guestPath);
-      this.assertWriteIntent(existing, expected, target.displayPath);
+      this.assertWriteIntent(existing, expected, target.displayPath, target.targetKey);
 
       let before: string | null = null;
       if (existing && existing.type === 'file') {
@@ -519,10 +538,11 @@ export class NanocellFileSystem extends FileSystem {
       }
 
       cell.syncWritableMountsIfAuto();
+      this.bumpMutationGen(target.targetKey);
       const afterStat = view.vfs.stat(guestPath);
       return {
         operation: existing ? 'update' : 'create',
-        version: makeVersion(afterStat),
+        version: this.versionFor(target.targetKey, afterStat),
         before,
         after: normalizeLf(content),
       };
@@ -550,7 +570,7 @@ export class NanocellFileSystem extends FileSystem {
       );
 
       const existing = this.tryStat(view.vfs, guestPath);
-      this.assertWriteIntent(existing, expected, target.displayPath);
+      this.assertWriteIntent(existing, expected, target.displayPath, target.targetKey);
 
       throwIfAborted(signal, 'write');
       try {
@@ -560,10 +580,11 @@ export class NanocellFileSystem extends FileSystem {
       }
 
       cell.syncWritableMountsIfAuto();
+      this.bumpMutationGen(target.targetKey);
       const afterStat = view.vfs.stat(guestPath);
       return {
         operation: existing ? 'update' : 'create',
-        version: makeVersion(afterStat),
+        version: this.versionFor(target.targetKey, afterStat),
       };
     });
   }
@@ -593,7 +614,8 @@ export class NanocellFileSystem extends FileSystem {
         guestPath,
         target.displayPath,
         expected,
-        'edit'
+        'edit',
+        target.targetKey
       );
 
       let rawText: string;
@@ -643,9 +665,10 @@ export class NanocellFileSystem extends FileSystem {
       }
 
       cell.syncWritableMountsIfAuto();
+      this.bumpMutationGen(target.targetKey);
       const afterStat = view.vfs.stat(guestPath);
       return {
-        version: makeVersion(afterStat),
+        version: this.versionFor(target.targetKey, afterStat),
         before,
         after,
       };
@@ -677,7 +700,8 @@ export class NanocellFileSystem extends FileSystem {
         guestPath,
         target.displayPath,
         expected,
-        'patch'
+        'patch',
+        target.targetKey
       );
 
       let rawText: string;
@@ -705,9 +729,10 @@ export class NanocellFileSystem extends FileSystem {
       }
 
       cell.syncWritableMountsIfAuto();
+      this.bumpMutationGen(target.targetKey);
       const afterStat = view.vfs.stat(guestPath);
       return {
-        version: makeVersion(afterStat),
+        version: this.versionFor(target.targetKey, afterStat),
         before,
         after: applied.after,
       };
@@ -738,7 +763,8 @@ export class NanocellFileSystem extends FileSystem {
         guestPath,
         target.displayPath,
         expected,
-        'delete'
+        'delete',
+        target.targetKey
       );
 
       let before: string | null = null;
@@ -757,6 +783,7 @@ export class NanocellFileSystem extends FileSystem {
       }
 
       cell.syncWritableMountsIfAuto();
+      this.bumpMutationGen(target.targetKey);
       return { before };
     });
   }
@@ -818,11 +845,17 @@ export class NanocellFileSystem extends FileSystem {
         srcResolved.guestPath,
         source.displayPath,
         options.expectedSource,
-        'move'
+        'move',
+        source.targetKey
       );
 
       const dstExisting = this.tryStat(dstView.vfs, dstResolved.guestPath);
-      this.assertWriteIntent(dstExisting, options.expectedDestination, destination.displayPath);
+      this.assertWriteIntent(
+        dstExisting,
+        options.expectedDestination,
+        destination.displayPath,
+        destination.targetKey
+      );
 
       let srcBytes: Uint8Array;
       try {
@@ -873,10 +906,11 @@ export class NanocellFileSystem extends FileSystem {
       }
 
       dstResolved.cell.syncWritableMountsIfAuto();
+      this.bumpMutationGen(destination.targetKey);
       const dstAfterStat = dstView.vfs.stat(dstResolved.guestPath);
       const destOutcome: FsWriteOutcome = {
         operation: dstExisting ? 'update' : 'create',
-        version: makeVersion(dstAfterStat),
+        version: this.versionFor(destination.targetKey, dstAfterStat),
         before: destBefore,
         after: destLf,
       };
@@ -884,6 +918,7 @@ export class NanocellFileSystem extends FileSystem {
       try {
         srcView.vfs.unlink(srcResolved.guestPath);
         srcResolved.cell.syncWritableMountsIfAuto();
+        this.bumpMutationGen(source.targetKey);
         return {
           sourceBefore,
           destination: destOutcome,
@@ -1173,7 +1208,8 @@ export class NanocellFileSystem extends FileSystem {
   private assertWriteIntent(
     existing: VfsStat | undefined,
     expected: FsWriteIntent | undefined,
-    displayPath: string
+    displayPath: string,
+    targetKey: FsTargetKey
   ): void {
     if (existing && existing.type !== 'file') {
       throw new FsError(`cannot write "${displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
@@ -1189,7 +1225,7 @@ export class NanocellFileSystem extends FileSystem {
       return;
     }
     // replaceIfVersion
-    if (!existing || makeVersion(existing) !== expected.version) {
+    if (!existing || this.versionFor(targetKey, existing) !== expected.version) {
       throw new FsError(
         `cannot write "${displayPath}": file changed since last observation`,
         'FS_STALE_VERSION'
@@ -1202,7 +1238,8 @@ export class NanocellFileSystem extends FileSystem {
     guestPath: string,
     displayPath: string,
     expected: { version: FsVersion } | undefined,
-    verb: string
+    verb: string,
+    targetKey: FsTargetKey
   ): VfsStat {
     const st = this.tryStat(vfs, guestPath);
     if (!st) {
@@ -1220,7 +1257,7 @@ export class NanocellFileSystem extends FileSystem {
         'FS_NOT_REGULAR_FILE'
       );
     }
-    if (expected && makeVersion(st) !== expected.version) {
+    if (expected && this.versionFor(targetKey, st) !== expected.version) {
       throw new FsError(
         `cannot ${verb} "${displayPath}": file changed since last observation`,
         'FS_STALE_VERSION'
